@@ -69,6 +69,105 @@ class MultiStopChargingPlannerTest {
         assertEquals(late.getId(), plan.chargingRecommendations().get(0).stationId());
     }
 
+    /*
+     * Vehicle: 60 kWh, 20 kWh/100 km → 3 km per SOC %.
+     * Starting at 50 % with a 15 % reserve leaves 105 km of reach.
+     * Station sits 90 km along a 300 km route.
+     */
+
+    @Test
+    void shouldAcceptOnRouteStationWithinReach() {
+        ChargingStation onRoute = station("ON", 90, 60, 0);
+        onRoute.setId(10L);
+
+        MultiStopChargingPlan plan = planner.plan(
+                vehicle(),
+                BigDecimal.valueOf(50),
+                BigDecimal.valueOf(15),
+                route(300),
+                List.of(onRoute));
+
+        assertNotNull(plan);
+    }
+
+    @Test
+    void shouldRejectStationWhoseDetourPutsItOutOfReach() {
+        // 90 km along + 20 km off-route = 110 km > 105 km of reach.
+        ChargingStation offRoute = station("OFF", 90, 60, 20);
+        offRoute.setId(11L);
+
+        MultiStopChargingPlan plan = planner.plan(
+                vehicle(),
+                BigDecimal.valueOf(50),
+                BigDecimal.valueOf(15),
+                route(300),
+                List.of(offRoute));
+
+        assertNull(plan);
+    }
+
+    @Test
+    void shouldIncludeDetourInChargeTargetAndTotalDetour() {
+        // 5 km off-route: the return leg is 210 + 5 = 215 km = 71.67 % SOC.
+        // Target = 71.67 + 15 reserve + 10 buffer ≈ 96.67 % (vs 95 % ignoring detour).
+        ChargingStation offRoute = station("OFF", 90, 60, 5);
+        offRoute.setId(12L);
+
+        MultiStopChargingPlan plan = planner.plan(
+                vehicle(),
+                BigDecimal.valueOf(50),
+                BigDecimal.valueOf(15),
+                route(300),
+                List.of(offRoute));
+
+        assertNotNull(plan);
+        assertEquals(1, plan.chargingStops().size());
+
+        double target = plan.chargingStops().get(0).targetSocPercent().doubleValue();
+        assertEquals(96.67, target, 0.2);
+
+        double detour = plan.totalDetourKm().doubleValue();
+        assertEquals(10.0, detour, 0.2, "round-trip detour");
+
+        // Destination arrival = target − 71.67 % ≈ reserve + buffer.
+        assertEquals(25.0, plan.destinationArrivalSocPercent().doubleValue(), 0.2);
+    }
+
+    @Test
+    void shouldUseOnlyCompatibleConnectorPowerForChargingTime() {
+        ChargingStation station = station("MIXED", 200, 25, 0);
+        station.addConnector(new ChargingConnector(
+                station, "CHAdeMO", BigDecimal.valueOf(100), 2, 2));
+        station.setId(13L);
+
+        MultiStopChargingPlan plan = planner.plan(
+                vehicle(),
+                BigDecimal.valueOf(85),
+                BigDecimal.valueOf(15),
+                route(300),
+                List.of(station));
+
+        assertNotNull(plan);
+        assertEquals(0, BigDecimal.valueOf(25).compareTo(
+                plan.chargingStops().get(0).chargingPowerKw()));
+    }
+
+    @Test
+    void shouldSkipOutOfServiceStation() {
+        ChargingStation broken = station("BROKEN", 200, 60, 0);
+        broken.setStatus("OUT_OF_SERVICE");
+        broken.setId(14L);
+
+        MultiStopChargingPlan plan = planner.plan(
+                vehicle(),
+                BigDecimal.valueOf(85),
+                BigDecimal.valueOf(15),
+                route(300),
+                List.of(broken));
+
+        assertNull(plan);
+    }
+
     private String planStationExternalId(
             MultiStopChargingPlan plan,
             ChargingStation first,
@@ -119,7 +218,22 @@ class MultiStopChargingPlannerTest {
             double routeDistanceKm,
             double powerKw) {
 
+        return station(externalId, routeDistanceKm, powerKw, 0);
+    }
+
+    /**
+     * @param offRouteKm perpendicular distance east of the route (which runs
+     *                   north along longitude 0)
+     */
+    private ChargingStation station(
+            String externalId,
+            double routeDistanceKm,
+            double powerKw,
+            double offRouteKm) {
+
         double latitude = routeDistanceKm / 111.0;
+        double longitude = offRouteKm
+                / (111.195 * Math.cos(Math.toRadians(latitude)));
 
         GeometryFactory geometryFactory = new GeometryFactory();
 
@@ -127,9 +241,9 @@ class MultiStopChargingPlannerTest {
                 externalId,
                 externalId,
                 BigDecimal.valueOf(latitude),
-                BigDecimal.ZERO,
+                BigDecimal.valueOf(longitude),
                 geometryFactory.createPoint(
-                        new Coordinate(0, latitude)));
+                        new Coordinate(longitude, latitude)));
 
         ChargingConnector connector = new ChargingConnector(
                 station,

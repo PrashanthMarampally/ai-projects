@@ -111,7 +111,8 @@ public class MultiStopChargingPlanner {
                 result.totalChargingMinutes()
                         .setScale(2, RoundingMode.HALF_UP),
                 result.totalDetourKm()
-                        .setScale(2, RoundingMode.HALF_UP));
+                        .setScale(2, RoundingMode.HALF_UP),
+                result.destinationArrivalSocPercent());
     }
 
     private SearchResult search(
@@ -127,10 +128,21 @@ public class MultiStopChargingPlanner {
             BigDecimal totalDetourKm,
             Set<Long> visited) {
 
+        /*
+         * Stations sit off the route polyline. Leaving the current station
+         * means first driving back to the route, so its detour is added to
+         * whichever leg follows it.
+         */
+        BigDecimal currentDetourKm =
+                currentStation != null
+                        ? currentStation.detourKm()
+                        : ZERO;
+
         BigDecimal destinationDistance =
                 route.distanceKm()
                         .subtract(currentDistanceKm)
-                        .max(ZERO);
+                        .max(ZERO)
+                        .add(currentDetourKm);
 
         /*
          * Try to reach the destination from the current node.
@@ -154,7 +166,8 @@ public class MultiStopChargingPlanner {
                     finalRecommendations,
                     totalChargingMinutes.add(
                             toDestination.chargingMinutes()),
-                    totalDetourKm);
+                    totalDetourKm,
+                    toDestination.destinationArrivalSocPercent());
         }
 
         if (recommendations.size() >= MAX_STOPS) {
@@ -182,10 +195,16 @@ public class MultiStopChargingPlanner {
                 continue;
             }
 
+            /*
+             * Along-route distance, plus driving back to the route from the
+             * current station, plus driving off the route to reach the next.
+             */
             BigDecimal legDistance =
                     next.position()
                             .distanceFromOriginKm()
-                            .subtract(currentDistanceKm);
+                            .subtract(currentDistanceKm)
+                            .add(currentDetourKm)
+                            .add(next.detourKm());
 
             Transition transition = transition(
                     vehicle,
@@ -222,8 +241,11 @@ public class MultiStopChargingPlanner {
                     nextRecommendations,
                     totalChargingMinutes.add(
                             transition.chargingMinutes()),
+                    /*
+                     * Round trip: off the route to the station and back.
+                     */
                     totalDetourKm.add(
-                            next.position().detourKm()),
+                            next.detourKm().multiply(BigDecimal.TWO)),
                     nextVisited);
 
             if (candidate != null &&
@@ -417,7 +439,8 @@ public class MultiStopChargingPlanner {
                                 RoundingMode.HALF_UP);
 
         BigDecimal power =
-                determineChargingPower(
+                eligibilityService.maxCompatiblePowerKw(
+                        vehicle,
                         currentStation.station());
 
         if (power.signum() <= 0) {
@@ -521,24 +544,20 @@ public class MultiStopChargingPlanner {
                 < currentBest.recommendations().size();
     }
 
-    private BigDecimal determineChargingPower(
-            ChargingStation station) {
-
-        return station.getConnectors()
-                .stream()
-                .filter(connector ->
-                        connector.getPowerKw() != null)
-                .filter(connector ->
-                        connector.getPowerKw().signum() > 0)
-                .map(connector ->
-                        connector.getPowerKw())
-                .max(BigDecimal::compareTo)
-                .orElse(ZERO);
-    }
-
     private record PositionedStation(
             ChargingStation station,
             RouteStationPosition position) {
+
+        /**
+         * One-way straight-line distance from the route to the station.
+         * Road distance is usually somewhat longer, so this is still an
+         * optimistic estimate.
+         */
+        BigDecimal detourKm() {
+            return position.detourKm() != null
+                    ? position.detourKm()
+                    : ZERO;
+        }
     }
 
     private record Transition(
@@ -581,6 +600,7 @@ public class MultiStopChargingPlanner {
     private record SearchResult(
             List<ChargingStopPlan> recommendations,
             BigDecimal totalChargingMinutes,
-            BigDecimal totalDetourKm) {
+            BigDecimal totalDetourKm,
+            BigDecimal destinationArrivalSocPercent) {
     }
 }

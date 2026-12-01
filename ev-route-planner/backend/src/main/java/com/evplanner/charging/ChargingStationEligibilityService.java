@@ -5,26 +5,77 @@ import com.evplanner.station.ChargingStation;
 import com.evplanner.vehicle.Vehicle;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.util.Locale;
+import java.util.Set;
+
 @Service
 public class ChargingStationEligibilityService {
+
+    /**
+     * Station statuses that mean the station cannot be relied on for a stop.
+     *
+     * A denylist (rather than an allowlist) is used deliberately: status is
+     * free text from data sources, and transient states such as "OCCUPIED"
+     * still describe a working station. A missing status is treated as
+     * unknown and therefore usable.
+     */
+    private static final Set<String> NON_OPERATIONAL_STATUSES = Set.of(
+            "OUT_OF_SERVICE",
+            "OFFLINE",
+            "UNAVAILABLE",
+            "INOPERATIVE",
+            "FAULTED",
+            "MAINTENANCE",
+            "UNDER_MAINTENANCE",
+            "CLOSED",
+            "DECOMMISSIONED",
+            "PLANNED",
+            "UNDER_CONSTRUCTION");
 
     public boolean isEligible(
             Vehicle vehicle,
             ChargingStation station) {
 
-        if (vehicle.getDefaultConnectorType() == null) {
-            return false;
+        return isOperational(station)
+                && maxCompatiblePowerKw(vehicle, station).signum() > 0;
+    }
+
+    public boolean isOperational(ChargingStation station) {
+
+        String status = station.getStatus();
+
+        if (status == null || status.isBlank()) {
+            return true;
         }
 
-        if (station.getConnectors() == null ||
-                station.getConnectors().isEmpty()) {
-            return false;
+        String normalized = status.trim()
+                .toUpperCase(Locale.ROOT)
+                .replace(' ', '_')
+                .replace('-', '_');
+
+        return !NON_OPERATIONAL_STATUSES.contains(normalized);
+    }
+
+    /**
+     * Highest power among the station's connectors that this vehicle can
+     * actually use, or zero when none are usable.
+     */
+    public BigDecimal maxCompatiblePowerKw(
+            Vehicle vehicle,
+            ChargingStation station) {
+
+        if (vehicle.getDefaultConnectorType() == null ||
+                station.getConnectors() == null) {
+            return BigDecimal.ZERO;
         }
 
         return station.getConnectors()
                 .stream()
-                .anyMatch(connector ->
-                        isCompatible(vehicle, connector));
+                .filter(connector -> isCompatible(vehicle, connector))
+                .map(ChargingConnector::getPowerKw)
+                .max(BigDecimal::compareTo)
+                .orElse(BigDecimal.ZERO);
     }
 
     private boolean isCompatible(

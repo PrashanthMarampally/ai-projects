@@ -22,7 +22,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.Comparator;
 import java.util.List;
 
@@ -227,20 +226,15 @@ public class DefaultJourneyIntelligenceEngine
         }
 
         /*
-         * Calculate the actual destination SOC after applying the
-         * selected charging plan.
+         * The planner tracks SOC through every leg, including the drive
+         * back to the route from the last station, so its destination
+         * arrival SOC is authoritative.
          */
-        BigDecimal plannedArrivalSoc =
-                calculatePlannedArrivalSoc(
-                        vehicle,
-                        route,
-                        chargingPlan);
-
         return buildJourneyOption(
                 route,
                 request,
                 chargingPlan,
-                plannedArrivalSoc);
+                chargingPlan.destinationArrivalSocPercent());
     }
 
     private JourneyOption buildJourneyOption(
@@ -269,47 +263,6 @@ public class DefaultJourneyIntelligenceEngine
                 score.overall(),
                 route.geometry(),
                 score);
-    }
-
-    /**
-     * Calculates the actual SOC at the destination using the final
-     * charging stop in the selected charging plan.
-     *
-     * targetSocPercent represents the departure SOC from the final
-     * charging station.
-     */
-    private BigDecimal calculatePlannedArrivalSoc(
-            Vehicle vehicle,
-            RouteResult route,
-            MultiStopChargingPlan chargingPlan) {
-
-        List<ChargingStopPlan> stops =
-                chargingPlan.chargingStops();
-
-        if (stops == null || stops.isEmpty()) {
-            return null;
-        }
-
-        ChargingStopPlan lastStop =
-                stops.get(stops.size() - 1);
-
-        BigDecimal remainingDistanceKm =
-                route.distanceKm()
-                        .subtract(
-                                lastStop.distanceFromOriginKm())
-                        .max(BigDecimal.ZERO);
-
-        EnergyCalculationResult finalLeg =
-                energyConsumptionModel.calculate(
-                        vehicle,
-                        remainingDistanceKm,
-                        lastStop.targetSocPercent(),
-                        BigDecimal.ZERO);
-
-        return finalLeg.arrivalSocPercent()
-                .setScale(
-                        2,
-                        RoundingMode.HALF_UP);
     }
 
     private void validate(JourneyRequest request) {

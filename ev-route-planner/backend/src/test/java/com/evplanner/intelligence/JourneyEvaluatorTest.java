@@ -66,6 +66,26 @@ class JourneyEvaluatorTest {
     }
 
     @Test
+    void detourDrivingLowersTimeEfficiency() {
+        RouteResult route = new RouteResult(
+                BigDecimal.valueOf(300), 300, List.of());
+        JourneyRequest request = requestWithMinSoc(15);
+        ChargingStopPlan stop = makeStop(1L, "Stop", 60);
+
+        MultiStopChargingPlan onRoute = new MultiStopChargingPlan(
+                List.of(stop), BigDecimal.valueOf(30), BigDecimal.ZERO);
+        MultiStopChargingPlan offRoute = new MultiStopChargingPlan(
+                List.of(stop), BigDecimal.valueOf(30), BigDecimal.valueOf(60));
+
+        JourneyScore sOn  = evaluator.evaluate(route, request, onRoute,  BigDecimal.valueOf(30));
+        JourneyScore sOff = evaluator.evaluate(route, request, offRoute, BigDecimal.valueOf(30));
+
+        assertTrue(
+                sOn.timeEfficiency().compareTo(sOff.timeEfficiency()) > 0,
+                "60 km of detour driving → worse time efficiency");
+    }
+
+    @Test
     void shorterTripScoresHigherTimeEfficiencyThanLongerTrip() {
         JourneyRequest request = requestWithMinSoc(15);
 

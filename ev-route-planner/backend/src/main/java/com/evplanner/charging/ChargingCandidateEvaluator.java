@@ -2,7 +2,6 @@ package com.evplanner.charging;
 
 import com.evplanner.energy.EnergyCalculationResult;
 import com.evplanner.energy.EnergyConsumptionModel;
-import com.evplanner.station.ChargingConnector;
 import com.evplanner.station.ChargingStation;
 import com.evplanner.vehicle.Vehicle;
 import com.evplanner.routing.RouteResult;
@@ -132,7 +131,8 @@ public class ChargingCandidateEvaluator {
                         .max(BigDecimal.ZERO)
                         .setScale(2, RoundingMode.HALF_UP);
 
-        BigDecimal chargingPowerKw = determineChargingPower(station);
+        BigDecimal chargingPowerKw =
+                eligibilityService.maxCompatiblePowerKw(vehicle, station);
         if (chargingPowerKw.signum() <= 0) {
             return null;
         }
@@ -234,19 +234,5 @@ public class ChargingCandidateEvaluator {
                         4,
                         RoundingMode.HALF_UP)
                 .multiply(BigDecimal.valueOf(60));
-    }
-
-    private BigDecimal determineChargingPower(
-            ChargingStation station) {
-
-        return station.getConnectors()
-                .stream()
-                .filter(connector ->
-                        connector.getPowerKw() != null)
-                .filter(connector ->
-                        connector.getPowerKw().signum() > 0)
-                .map(ChargingConnector::getPowerKw)
-                .max(BigDecimal::compareTo)
-                .orElse(BigDecimal.ZERO);
     }
 }

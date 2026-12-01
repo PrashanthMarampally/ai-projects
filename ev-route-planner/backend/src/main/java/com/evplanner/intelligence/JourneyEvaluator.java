@@ -88,25 +88,30 @@ public class JourneyEvaluator {
     /**
      * Blends two sub-scores, each 0–100:
      *
-     * <p><b>Overhead ratio (60 %):</b> drive time divided by user-visible
-     * total (drive + charging).  Detour is intentionally excluded here — it
-     * is already penalised by the charging-experience dimension, so including
-     * it here would double-count it.
+     * <p><b>Overhead ratio (60 %):</b> route drive time divided by
+     * user-visible total (route drive + detour drive + charging).
      *
      * <p><b>Absolute duration (40 %):</b> how the total trip time compares to
      * {@link #REFERENCE_JOURNEY_MINUTES}.  Shorter journeys score higher,
      * rewarding routes that complete the trip faster in absolute terms.
+     *
+     * <p>Detour time is estimated from the plan's round-trip detour distance
+     * at the route's average speed.
      */
     private BigDecimal scoreTimeEfficiency(
             RouteResult route,
             MultiStopChargingPlan plan) {
 
         double driveMinutes    = route.durationMinutes();
-        double chargingMinutes = plan != null && !plan.chargingStops().isEmpty()
+        boolean hasStops       = plan != null && !plan.chargingStops().isEmpty();
+        double chargingMinutes = hasStops
                 ? plan.totalChargingMinutes().doubleValue()
                 : 0.0;
+        double detourMinutes   = hasStops
+                ? estimateDetourMinutes(route, plan.totalDetourKm())
+                : 0.0;
 
-        double userTotalMinutes = driveMinutes + chargingMinutes;
+        double userTotalMinutes = driveMinutes + detourMinutes + chargingMinutes;
 
         double ratioScore = userTotalMinutes > 0
                 ? driveMinutes / userTotalMinutes * 100.0
@@ -116,6 +121,17 @@ public class JourneyEvaluator {
                 1.0 - userTotalMinutes / REFERENCE_JOURNEY_MINUTES) * 100.0;
 
         return BigDecimal.valueOf(Math.min(100.0, 0.6 * ratioScore + 0.4 * durationScore));
+    }
+
+    private double estimateDetourMinutes(RouteResult route, BigDecimal detourKm) {
+
+        if (detourKm == null || detourKm.signum() <= 0
+                || route.distanceKm() == null || route.distanceKm().signum() <= 0) {
+            return 0.0;
+        }
+
+        double minutesPerKm = route.durationMinutes() / route.distanceKm().doubleValue();
+        return detourKm.doubleValue() * minutesPerKm;
     }
 
     // -------------------------------------------------------------------------
